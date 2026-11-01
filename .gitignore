@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Harness runtime state (budget store / receipts) -- never committed
+*.db
+*.db-wal
+*.db-shm
+*.receipt.json
+
+# OS / editor
+.DS_Store
+.vscode/

@@ -1,0 +1,5 @@
+{"_meta": "SYNTHETIC — Phase 1C-3에서 실제로 관찰한 `codex exec --json` 이벤트 구조를 참고해 모양만 본뜬 가상 샘플입니다. `codex exec review`의 실제 출력은 Phase E에서 처음 확인됩니다. 이 파일은 Phase D/E 파서 설계의 참고용일 뿐, 지금은 어떤 테스트에서도 파싱 결과를 신뢰 사실로 쓰지 않습니다."}
+{"type": "thread.started", "thread_id": "synthetic-0000"}
+{"type": "turn.started"}
+{"type": "item.completed", "item": {"id": "item_0", "type": "agent_message", "text": "[SYNTHETIC] 1 Medium finding"}}
+{"type": "turn.completed", "usage": {"input_tokens": 1000, "cached_input_tokens": 0, "output_tokens": 50, "reasoning_output_tokens": 0}}

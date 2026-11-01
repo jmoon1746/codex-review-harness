@@ -1,0 +1,33 @@
+{
+  "_meta": "TEMPLATE ONLY — 실제 승인이 아닙니다. 실제 프로젝트에 적용하려면 project_root/allowed_relative_paths를 채우고, 그 프로젝트 쪽에서 별도로 승인·기록해야 합니다 (ADR-013 참고).",
+  "policy_id": "REPLACE_WITH_UUID",
+  "approved_at": "REPLACE_WITH_ISO8601_TIMESTAMP",
+  "approved_by": "user",
+  "requested_model_id": "gpt-6.1-sol",
+  "scope": {
+    "project_root": "/REPLACE/WITH/ACTUAL/PROJECT/PATH",
+    "allowed_relative_paths": ["REPLACE/WITH/ACTUAL/FILES"],
+    "network_policy": "restricted",
+    "sandbox_mode": "read-only"
+  },
+  "limits": {
+    "max_codex_calls": 2,
+    "max_review_rounds": 2,
+    "budget_is_hard_guarantee": false,
+    "max_budget_usd_estimate": null,
+    "per_call_timeout_seconds": 300
+  },
+  "permissions": {
+    "install": false,
+    "git": false,
+    "deploy": false,
+    "api_key_billing": false
+  },
+  "stop_conditions": [
+    "limit_exceeded",
+    "codex_auth_failure",
+    "unexpected_model_id",
+    "timeout",
+    "sandbox_state_not_restricted"
+  ]
+}

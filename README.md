@@ -1,0 +1,170 @@
+# codex-review-harness
+
+Claude 구현 → Codex 독립 리뷰 → Claude 수정 절차를, 사전 승인된 정책 범위
+안에서 반복 수행하기 위한 재사용 가능한 하네스.
+
+**현재 Phase: D — Hook 설계/구현까지 완료, 활성화는 아직 승인 안 됨.** 실제
+`codex exec review` subprocess 호출은 코드 어디에도 없다(`RealCodexClient`는
+항상 `RealExecutionDisabledError`를 던진다). Hook 스크립트는 작성됐지만
+`~/.claude/settings.json` 등 어디에도 등록되지 않았다(`hooks/README.md` 참고).
+Hook 실제 활성화와 실제 모델 호출(Phase E)은 각각 별도 승인 후 진행한다.
+
+## 독립성
+
+이 프로젝트는 `data-intelligence-platform`(Project A), `ai-collab-evaluation`
+(Project B), `ai-career-intelligence`를 전혀 참조하거나 수정하지 않는다 —
+완전히 독립된 디렉터리다. 적용하려면 각 프로젝트가 자기 own 정책 Envelope와
+(필요하다면) 자기 own ADR을 통해 명시적으로 결정해야 한다(ADR-013 참고).
+
+## 핵심 설계 원칙
+
+1. **호출 전 한도 검사, SQLite 기반 원자적 예약** — `submit_review()`는
+   `HarnessState.reserve_call()`을 거치는데, 이는 내부적으로
+   `SqliteBudgetStore.reserve_call()`이 단일 트랜잭션(`BEGIN IMMEDIATE`)
+   안에서 "감사 기록 일치 확인 → 호출 한도 확인 → 라운드 한도 확인 →
+   예약 기록 INSERT → 카운터 UPDATE"를 전부 처리한다. 통과하지 못하면
+   Codex 클라이언트 자체가 호출되지 않는다.
+   - **프로세스 재시작에도 살아남음** — 카운터와 예약 기록이 디스크의
+     SQLite 파일에 있으므로, 하네스 프로세스가 재시작돼도 `HarnessState(db_path, policy)`를
+     다시 열면 이전 소진 상태를 그대로 복구한다(이번 자체 감사에서 발견된
+     "인메모리 카운터 → 재시작으로 리셋" Critical 결함의 직접적인 수정).
+   - **스레드/프로세스 동시 실행에도 안전함** — 매 연산이 자기 own 짧은
+     연결을 열고 `BEGIN IMMEDIATE`로 즉시 쓰기 락을 잡기 때문에, Python
+     객체 수준의 락이 아니라 SQLite 자신의 파일 락으로 직렬화된다.
+     (이번 자체 감사에서 200회 중 56회 한도 초과를 재현했던 레이스가,
+     이 설계에서는 스레드 30트라이얼·프로세스 30트라이얼 모두 0건.)
+2. **예약은 결과와 무관하게 절대 환불되지 않음** — 성공/모델불일치/`success=False`/
+   클라이언트 예외/프로세스 강제종료(=`resolve_call`이 끝내 호출되지 않음) 전부
+   동일하게 "이미 소모됨"으로 취급한다. "고아 예약 자동 회수" 같은 기능은
+   의도적으로 넣지 않았다 — 그런 기능 자체가 이 모듈이 막으려는 모호성을
+   다시 불러들이기 때문이다.
+3. **감사 기록과 카운터가 불일치하면 즉시 거부(Fail-closed)** — 매 예약 시도마다
+   `calls_reserved` 카운터 값과 `call_reservations` 테이블의 실제 행 수를
+   대조한다. 누군가 DB를 직접 건드려 둘이 어긋나면, 그 시점부터 모든 예약
+   시도가 `AuditConsistencyError`로 거부된다(자동 복구 시도 없음).
+4. **정책 변조 탐지** — `ApprovalPolicy.content_hash()`가 승인된 모든 필드의
+   해시를 계산하고, `SqliteBudgetStore`는 같은 `policy_id`가 다른 해시로
+   다시 나타나면 `PolicyTamperedError`로 거부한다 — 변경된 정책은 새
+   `policy_id`를 받아야 하며, 기존 ID를 재사용해 몰래 한도를 바꿀 수 없다.
+5. **허용목록 기준 격리 + 자기검증 Workspace** — `workspace.py`는
+   `allowed_relative_paths`에 있는 파일만 복사하고, 그 결과를
+   `IsolatedWorkspace`(자기 자신을 `__post_init__`에서 검증하는 타입)로
+   감싼다. `submit_review()`는 bare `str`/`Path`를 받지 않고 오직
+   `IsolatedWorkspace`만 받으므로, 원본 `project_root`를 직접(또는 그
+   조상 디렉터리를) 리뷰 워크스페이스로 넘기는 경로 자체가 타입 수준에서
+   막힌다 — 생성 시점과 매 사용 시점(`.verify()` 재호출) 양쪽에서 확인한다.
+6. **감사 로그는 최소 운영 정보만(허용목록 스키마)** — `audit.py`가
+   이벤트별로 허용 필드와 값 종류(식별자 토큰, 0 이상 정수, bool, 예외
+   클래스명, 범주형 `failure_kind`, 모델 ID)를 고정하고, 알 수 없는
+   이벤트·허용목록 밖 필드·종류가 맞지 않는 값은 `AuditSchemaError`로
+   **기록 자체를 거부**한다(아무 행도 쓰지 않음). diff/context, 파일 경로,
+   Codex 출력, `ReviewResponse.error`, 예외 메시지(`str(exc)`), 명령줄 같은
+   자유 텍스트는 처음부터 수집하지 않는다. 유일한 예외는 Codex가 보고한
+   모델 ID(외부 값)로, 형식이 맞지 않으면 예외 대신 고정 placeholder로
+   바꾼다 — 이미 소모된 예약 이후에 감사 기록이 실패하지 않게 하기 위함.
+   (Phase D 마무리에서 기존 정규식 기반 `redact.py`를 이 방식으로 대체했다 —
+   아래 감사 이력 참고.)
+7. **비용 상한은 추정치일 뿐** — Codex CLI(`exec`/`exec review`/`review`/`sandbox`
+   전체)에 예산·토큰 상한 플래그가 전혀 없음을 실제 `--help` 출력으로 확인했다.
+   그래서 `ApprovalPolicy.budget_is_hard_guarantee`는 항상 `False`여야 하고
+   (스키마 검증과 `__post_init__` 양쪽에서 `True`면 거부된다), 실제로
+   기술적으로 강제되는 하드 상한은 `max_codex_calls`(호출 횟수)뿐이다.
+
+## 모델 목표 (둘 다 TARGET_UNVERIFIED)
+
+| Role | Model ID | 상태 |
+|---|---|---|
+| Orchestrator(Claude) | `claude-opus-5-5` | 모델 자체는 공식 문서로 "Active (latest)" 확인됨(2026-10-25). Claude Code의 `--model opus` 별칭이 실제로 이 ID로 해석되는지는 실제 세션 메타데이터로 확인한 적 없음 → `TARGET_UNVERIFIED` |
+| Reviewer(Codex) | `gpt-6.1-sol` | 모델 존재는 2차 소스(TechCrunch)로만 확인, 공식 1차 소스 링크 없음. Codex CLI에 모델 목록 조회 명령이 없어 로컬에서 수용 여부 확인 불가 → `TARGET_UNVERIFIED` |
+
+둘 다 `allow_auto_substitution=False`로 고정 — 실제 응답의 `model_id_used`가
+요청한 ID와 다르면 `ModelMismatchError`를 던진다(조용한 대체 없음).
+
+## 실행 방법
+
+```bash
+cd /Users/moon/codex-review-harness
+PYTHONPATH=src python3 -m unittest discover -s tests -t . -v
+```
+
+## Skill / Hook 활성화 상태
+
+`skill/SKILL.md`와 `hooks/*.py`는 각각 이 저장소 안의 `skill/`, `hooks/`
+디렉터리에만 존재한다 — `~/.claude/skills/`나 `~/.claude/settings.json`,
+어떤 프로젝트의 `.claude/settings.json`에도 등록되지 않았다. **어떤 Claude
+Code 세션에도 로드되지 않고, 어떤 프로젝트에도 자동 적용되지 않으며, Codex를
+자동 호출하지 않는다.** 활성화는 각각 별도 승인 대상이다(`hooks/README.md`에
+활성화 시 정확히 무엇이 바뀌는지 기록해둠).
+
+## Hook 설계 (Phase D)
+
+`src/codex_harness/hook_support.py`가 핵심 판정 로직이고, `hooks/*.py`는
+이를 호출하는 얇은 CLI 래퍼다(실제 등록은 안 됐지만, stdin/stdout 계약은
+Claude Code 공식 문서로 확인한 그대로 구현·테스트됨). PreToolUse Hook의
+"allow" 경로는 `CODEX_HARNESS_PHASE_E_ACTIVE=1` 환경변수를 명시적으로
+요구하는데, 이 프로젝트 어디에도 이 변수를 설정하는 코드가 없다 — 즉
+지금 이 Hook이 실제로 등록되더라도, 그 자체로는 아무 Codex 호출도 허용하지
+않는다. 자세한 위협 모델은 `docs/hook_and_state_threat_model.md` 참고.
+
+## 자체 코드 감사 이력
+
+- **Phase A~C 완료 직후 자체 감사**: Critical 1건(인메모리 카운터, 재시작으로
+  리셋), High 4건(정책 리스트 필드의 가변성, 동시성 레이스, 레드액션
+  fail-open, 원본 경로를 Workspace로 직접 전달 가능), Medium 4건 발견 →
+  전부 수정·회귀 테스트로 고정(36개 → 80개). 수정 중 "다중 프로세스 6개가
+  신규 SQLite 파일에 동시에 WAL 모드를 설정하려다 `database is locked`"
+  엣지케이스를 추가 발견해 재시도 로직(`storage._open_with_retry`)으로 수정.
+- **Phase D 구현 중 발견**: receipt 파일(`storage._write_receipt`)의
+  `write_text()`가 원자적이지 않아, 같은 멀티프로세스 스트레스 테스트에서
+  간헐적으로(6회 중 1회꼴) `json.JSONDecodeError`(torn write)가 발생 →
+  temp 파일 + `os.replace()` 기반 원자적 쓰기(`storage._atomic_write_json`)로
+  수정, 40회 반복 재현 테스트로 재발 없음 확인.
+- **Phase D 안정성 재검증 중 발견 (근본 원인, Critical)**:
+  `redact.py`의 전화번호 정규식(`_PHONE_RE`)이 구분자 없이도 매칭되도록
+  너무 느슨하게 작성돼 있어, **무작위 `uuid.uuid4().hex` 문자열(32자 hex)의
+  약 3.18%가 우연히 그 안에 포함된 9~11자리 숫자 구간과 매칭돼
+  `[REDACTED_PHONE]`으로 치환되는 버그**를 200,000회 실측으로 확인했다.
+  `reservation_id`/`request_id`처럼 레드액션 대상이 아닌 내부 식별자가
+  감사 로그에 기록되는 과정에서 조용히 손상될 수 있었던 것 — 이전 세션에서
+  "원인 불명"으로 남았던 간헐적 테스트 실패의 실제 원인으로 추정된다(해당
+  실패의 traceback은 보존되지 않아 100% 확정은 못 함, UNKNOWN으로 기록).
+  정규식에 `(?<![A-Za-z0-9])...(?![A-Za-z0-9])` 경계 조건을 추가해 수정 —
+  수정 후 동일 200,000회 실측에서 손상 0건, 실제 전화번호 포맷(공백/하이픈
+  구분자가 있는 경우)은 그대로 정상 레드액션됨을 확인.
+- **Phase D 안정성 재검증 중 발견**: receipt 갱신이 SQLite 커밋과 별도
+  트랜잭션이라, 갱신 자체가 실패하면(디스크 가득 등) 그 예외가
+  `reserve_call()` 밖으로 전파돼 "이미 커밋된 예약"이 호출자에게 "실패"로
+  보일 수 있었던 버그를 수정 — 이제 receipt 갱신 실패는 삼켜지고
+  `receipt_update_failed` 감사 이벤트로만 기록되며, 이미 커밋된 예약
+  자체는 절대 사라진 것처럼 보이지 않는다.
+- **Phase D 마무리 (개인정보 비수집 원칙 점검)**: 감사 로그 기록 지점
+  6곳을 전수 점검한 결과, 자유 텍스트가 들어가는 곳은 `success=False`
+  응답의 `ReviewResponse.error` 1곳이었고, 이메일·전화번호 정규식은
+  "자유 텍스트를 받은 뒤 지운다"는 구조 때문에만 필요했다. 수집하지 않으면
+  지울 것도 없으므로 `redact.py`(이메일/전화/시크릿 정규식)를 삭제하고
+  허용목록 스키마(`audit.py`)로 대체했다. `response.error`는 범주형
+  `failure_kind`로 바꿨다. Hook 판정의 내부 `detail`에 있던 명령줄 발췌
+  (`command_excerpt`)와 예외 메시지(`str(exc)[:200]`)도 각각 길이와 예외
+  클래스명으로 바꿨다(이 `detail`은 Hook 출력으로 나가지 않지만 같은 원칙
+  적용). 위 UUID 손상 버그의 회귀 테스트는 "식별자는 검증만 하고 절대
+  재작성하지 않는다" 형태로 `tests/test_audit.py`에 유지된다.
+
+## 상태 불일치 시 수동 복구
+
+`StateLossSuspectedError`/`AuditConsistencyError` 발생 시 자동으로 아무것도
+리셋하지 않는다. `src/codex_harness/diagnostics.py`(읥기 전용)로 현재 신호를
+모두 모은 뒤, `docs/manual_recovery_procedure.md`에 적힌 절차대로 **사람이
+직접** 새 `policy_id`로 재구성된 값을 주입한다.
+
+## 다음 단계
+
+Phase E(실제 Codex CLI 연동) 구현 계획과 승인 필요 항목은
+[`docs/phase_e_plan.md`](docs/phase_e_plan.md)에 있다.
+
+## 이번 Phase에서 하지 않은 것
+
+- 실제 `codex exec review` subprocess 호출(`RealCodexClient`는 인터페이스만)
+- Hook 실제 등록·활성화(`~/.claude/settings.json` 등 미변경)
+- Subagent 역할 분리(test-runner/review-analyzer)
+- Skill 실제 활성화
+- 어떤 기존 프로젝트의 파일 변경이나 ADR-012 효력 변경

@@ -1,0 +1,25 @@
+{
+  "policy_id": "fixture-empty-allowlist-entry",
+  "approved_at": "2026-10-25T00:00:00+00:00",
+  "approved_by": "user",
+  "requested_model_id": "gpt-6.1-sol",
+  "scope": {
+    "project_root": "/tmp/x",
+    "allowed_relative_paths": ["src/sample.py", ""],
+    "network_policy": "restricted",
+    "sandbox_mode": "read-only"
+  },
+  "limits": {
+    "max_codex_calls": 2,
+    "max_review_rounds": 2,
+    "budget_is_hard_guarantee": false,
+    "max_budget_usd_estimate": null,
+    "per_call_timeout_seconds": 300
+  },
+  "permissions": {
+    "install": false,
+    "git": false,
+    "deploy": false,
+    "api_key_billing": false
+  }
+}
