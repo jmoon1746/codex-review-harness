@@ -54,10 +54,15 @@ def submit_review(
         context_summary=context_summary,
         review_workspace=str(review_workspace.path),
         requested_model=policy.requested_model_id,
+        timeout_seconds=policy.per_call_timeout_seconds,
     )
 
     try:
         response = client.review(request)
+        # Defense in depth against the reviewer having written into the
+        # workspace despite read-only: any file outside the manifest
+        # fails the call (raises ForbiddenPathError).
+        review_workspace.verify()
     except Exception as exc:
         state.resolve_call(reservation_id, "failed")
         state.record(

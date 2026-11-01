@@ -20,7 +20,7 @@ Claude Code는 `~/.claude/skills/<name>/SKILL.md` 또는 프로젝트의 `.claud
 ```
 Step 1. Claude 구현
 Step 2. harness.submit_review() 호출 전 ApprovalPolicy 한도 검사
-Step 3. Codex 독립 검수 (Phase E 승인 전까지는 RealCodexClient가 항상 거부)
+Step 3. Codex 독립 검수 (RealCodexClient는 enable_real_execution=True + CODEX_HARNESS_PHASE_E_ACTIVE=1 둘 다 있어야 동작)
 Step 4. 리뷰 결과를 ACCEPT/PARTIAL/REJECT/ALTERNATIVE로 분류
 Step 5. 승인 범위 내 수정 + 회귀 테스트
 Step 6. 라운드 캡 내에서 필요 시 Step3 반복

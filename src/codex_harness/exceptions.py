@@ -53,8 +53,19 @@ class ModelMismatchError(HarnessError):
 
 
 class RealExecutionDisabledError(HarnessError):
-    """Raised unconditionally by RealCodexClient in Phase A~C. There is
-    no approved real-execution path yet (Phase E)."""
+    """Raised by RealCodexClient unless both enable_real_execution=True
+    and CODEX_HARNESS_PHASE_E_ACTIVE=1 are set (each a separate,
+    explicit user approval)."""
+
+
+class CodexTimeoutError(HarnessError):
+    """Raised when a real `codex exec` subprocess exceeds the policy's
+    per_call_timeout_seconds. The reservation is still consumed."""
+
+
+class CodexExecutableNotFoundError(HarnessError):
+    """Raised when the `codex` executable cannot be located. Raised
+    before any subprocess is started."""
 
 
 class ForbiddenPathError(HarnessError):

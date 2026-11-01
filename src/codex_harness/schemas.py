@@ -18,6 +18,7 @@ class ReviewRequest:
     context_summary: str
     review_workspace: str
     requested_model: str
+    timeout_seconds: int = 300
 
 
 @dataclass(frozen=True)

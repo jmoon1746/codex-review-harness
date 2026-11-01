@@ -3,11 +3,14 @@
 Claude 구현 → Codex 독립 리뷰 → Claude 수정 절차를, 사전 승인된 정책 범위
 안에서 반복 수행하기 위한 재사용 가능한 하네스.
 
-**현재 Phase: D — Hook 설계/구현까지 완료, 활성화는 아직 승인 안 됨.** 실제
-`codex exec review` subprocess 호출은 코드 어디에도 없다(`RealCodexClient`는
-항상 `RealExecutionDisabledError`를 던진다). Hook 스크립트는 작성됐지만
-`~/.claude/settings.json` 등 어디에도 등록되지 않았다(`hooks/README.md` 참고).
-Hook 실제 활성화와 실제 모델 호출(Phase E)은 각각 별도 승인 후 진행한다.
+**현재 Phase: E3 완료 — 첫 실제 호출 1회 성공(2026-11-01, `gpt-6.1-sol`, read-only 확인).**
+`RealCodexClient`는 `codex exec`(`exec review` 아님)를 셸 없이 실행하도록
+구현됐지만, 생성자 인자 `enable_real_execution=True`와 환경변수
+`CODEX_HARNESS_PHASE_E_ACTIVE=1`이 **둘 다** 있어야만 동작한다 — 이 저장소
+어디에도 둘 중 하나라도 설정하는 코드가 없다. 테스트는 가짜 `codex` 실행
+파일(`tests/fake_codex.py`)로만 수행한다. Hook 스크립트는 어디에도 등록되지
+않았다(`hooks/README.md` 참고). Hook 등록, 환경변수 설정, 첫 실제 호출(E2~E3)은
+각각 별도 승인 후 진행한다 — [`docs/phase_e_plan.md`](docs/phase_e_plan.md).
 
 ## 독립성
 
@@ -70,12 +73,12 @@ Hook 실제 활성화와 실제 모델 호출(Phase E)은 각각 별도 승인 �
    (스키마 검증과 `__post_init__` 양쪽에서 `True`면 거부된다), 실제로
    기술적으로 강제되는 하드 상한은 `max_codex_calls`(호출 횟수)뿐이다.
 
-## 모델 목표 (둘 다 TARGET_UNVERIFIED)
+## 모델 목표
 
 | Role | Model ID | 상태 |
 |---|---|---|
 | Orchestrator(Claude) | `claude-opus-5-5` | 모델 자체는 공식 문서로 "Active (latest)" 확인됨(2026-10-25). Claude Code의 `--model opus` 별칭이 실제로 이 ID로 해석되는지는 실제 세션 메타데이터로 확인한 적 없음 → `TARGET_UNVERIFIED` |
-| Reviewer(Codex) | `gpt-6.1-sol` | 모델 존재는 2차 소스(TechCrunch)로만 확인, 공식 1차 소스 링크 없음. Codex CLI에 모델 목록 조회 명령이 없어 로컬에서 수용 여부 확인 불가 → `TARGET_UNVERIFIED` |
+| Reviewer(Codex) | `gpt-6.1-sol` | **`CLIENT_METADATA_VERIFIED`(2026-11-01).** 첫 실제 호출(E3, codex-cli 0.163.0, ChatGPT 로그인)의 세션 rollout `turn_context`에 `model="gpt-6.1-sol"`, `sandbox_policy.type="read-only"`가 기록됐다. 클라이언트 메타데이터일 뿐이고 서버측 실제 라우팅은 여전히 `NOT_VERIFIED`다 |
 
 둘 다 `allow_auto_substitution=False`로 고정 — 실제 응답의 `model_id_used`가
 요청한 ID와 다르면 `ModelMismatchError`를 던진다(조용한 대체 없음).
@@ -156,15 +159,41 @@ Claude Code 공식 문서로 확인한 그대로 구현·테스트됨). PreToolU
 모두 모은 뒤, `docs/manual_recovery_procedure.md`에 적힌 절차대로 **사람이
 직접** 새 `policy_id`로 재구성된 값을 주입한다.
 
+## `RealCodexClient` 동작 요약 (E1)
+
+- 실행: `codex exec -s read-only -m <모델> -C <격리 워크스페이스> --skip-git-repo-check
+  --ignore-user-config --ignore-rules --json --output-schema <스키마> -o <결과> -`.
+  argv 리스트로 실행하고(셸 없음), 프롬프트(diff·context)는 stdin으로만 넘긴다.
+- 자식 프로세스 환경변수는 허용목록(`PATH`, `HOME`, `CODEX_HOME` 등)만 넘긴다.
+  `OPENAI_API_KEY` 등은 넘기지 않으므로 기존 ChatGPT 로그인으로만 인증된다.
+- 모델 ID·샌드박스 확인: `--json`의 `thread.started`로 thread_id를 얻고,
+  `$CODEX_HOME/sessions/**/rollout-*-<thread_id>.jsonl`의 `turn_context`
+  (`model`, `sandbox_policy.type`)를 읽는다. 이 필드 이름은 2026-10-18 실제
+  세션 파일에서 처음 관찰했고, 첫 실제 호출(E3, codex-cli 0.163.0)에서 그대로
+  쓰이는 것을 확인했다. CLI가 업데이트되면 다시 확인이 필요하다.
+  - 모델 ID가 없으면 mismatch로 처리한다.
+  - 샌드박스가 read-only로 확인되지 않으면 `SandboxStateUnverifiedError`를 낸다.
+  - 이 확인에 rollout 파일이 필요해서 `--ephemeral`은 쓰지 않는다. 그 대가로
+    리뷰 프롬프트가 Codex 자체 세션 기록(`~/.codex/sessions`)에는 남는다.
+    하네스 감사 로그에는 남지 않는다.
+- 최종 응답은 `--output-schema`에 맞춰 엄격히 검증한다. 하나라도 어긋나면
+  `success=False`로 처리한다(부분 결과를 쓰지 않음).
+- 타임아웃이 나면 `CodexTimeoutError`를 낸다. 호출 뒤 워크스페이스에 manifest
+  밖 파일이 생겼으면 `ForbiddenPathError`를 낸다. 어느 경우든 예약은 환불하지
+  않는다.
+- 하네스가 `subprocess`로 실행하는 호출은 Claude Code의 Bash 도구 호출이 아니어서
+  Hook이 보지 못한다. 이 경로의 한도는 `storage.py`가 강제한다.
+
 ## 다음 단계
 
-Phase E(실제 Codex CLI 연동) 구현 계획과 승인 필요 항목은
+남은 Phase E 단계(Hook 등록, 첫 실제 호출)와 승인 필요 항목은
 [`docs/phase_e_plan.md`](docs/phase_e_plan.md)에 있다.
 
-## 이번 Phase에서 하지 않은 것
+## 아직 하지 않은 것
 
-- 실제 `codex exec review` subprocess 호출(`RealCodexClient`는 인터페이스만)
+- `CODEX_HARNESS_PHASE_E_ACTIVE=1` 상시 설정(E3에서는 그 실행 프로세스에만 1회 적용)
 - Hook 실제 등록·활성화(`~/.claude/settings.json` 등 미변경)
 - Subagent 역할 분리(test-runner/review-analyzer)
 - Skill 실제 활성화
-- 어떤 기존 프로젝트의 파일 변경이나 ADR-012 효력 변경
+- ADR-012 효력 변경. `data-intelligence-platform`에는 사용자 승인에 따라 모델
+  목표 변경 기록(`gpt-6.1-sol`)만 추가했다(2026-11-01, 미커밋)

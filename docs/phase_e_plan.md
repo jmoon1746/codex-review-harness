@@ -34,7 +34,17 @@
 
 ## 2. 구현 단계
 
-### E1. `RealCodexClient` 구현 — 실제 호출 없음
+### E1. `RealCodexClient` 구현 — 실제 호출 없음 — ✅ 완료(2026-11-01)
+
+> 구현 결과는 README "`RealCodexClient` 동작 요약"에 있다. 아래 원래 계획과 다른 점은 두 가지다.
+> - **`--ephemeral`은 쓰지 않는다.** `--json` stdout 이벤트에는 모델 ID가 없다
+>   (`thread.started`, `turn.completed`만 있음). 모델 ID와 샌드박스 상태는 세션
+>   rollout 파일의 `turn_context`에서 읽는다. 2026-10-18 실제 세션 파일에서
+>   `turn_context.model`과 `turn_context.sandbox_policy.type`을 확인했다.
+> - **타임아웃은 `failure_kind`를 늘리지 않았다.** 대신 `CodexTimeoutError`를 내고,
+>   감사 로그에는 `client_exception`과 `error_type=CodexTimeoutError`로 남는다.
+> - 테스트는 `tests/fake_codex.py`와 `tests/test_real_codex_client.py`로 실제 호출
+>   없이 진행했다(전체 171개 통과).
 
 - 실행 형태(셸을 거치지 않는 argv 리스트, `shell=False`):
 
@@ -76,7 +86,30 @@
 - 이 단계에서도 `CODEX_HARNESS_PHASE_E_ACTIVE`를 설정하지 않으면 모든 직접
   codex 실행이 거부된다(deny-only 가드).
 
-### E3. 첫 실제 호출 1회 (`max_codex_calls=1`)
+### E3. 첫 실제 호출 1회 (`max_codex_calls=1`) — ✅ 완료(2026-11-01)
+
+> **결과**(사용자 승인 후 1회 실행, 이 프로세스에만 `CODEX_HARNESS_PHASE_E_ACTIVE=1` 적용):
+>
+> | 항목 | 값 |
+> |---|---|
+> | 성공 여부 | `success=True`, findings 0건(합성 3줄 fixture), 최종 응답은 스키마를 만족 |
+> | 모델 | 요청 `gpt-6.1-sol` = rollout `turn_context.model` `gpt-6.1-sol`(일치) |
+> | 샌드박스 | `turn_context.sandbox_policy.type` = `read-only`, `approval_policy` = `never` |
+> | 세션 메타데이터 | `cli_version` 0.163.0, `originator` `codex_exec`, `model_provider` `openai` |
+> | 토큰 | input 48,051(그중 cached 31,616), output 109 |
+> | 소요 시간 | 17.3초 |
+> | 감사 로그 | `call_attempted` → `response_received` 2건. 허용목록 필드만 기록됨 |
+> | 격리 | 호출 뒤 워크스페이스 재검증 통과. 원본 fixture는 변경 없음 |
+>
+> - **필드명 확정:** E1에서 `NOT_VERIFIED`로 두었던 `thread.started.thread_id`, rollout
+>   `turn_context.model`, `turn_context.sandbox_policy.type`가 0.163.0에서 그대로 쓰이는 것을
+>   확인했다.
+> - **모델 상태:** `REVIEWER_MODEL`을 `CLIENT_METADATA_VERIFIED`로 올렸다. 서버측 라우팅은
+>   여전히 `NOT_VERIFIED`다.
+> - **비용 관찰:** 3줄짜리 파일인데도 input이 약 4.8만 토큰이었다. 대부분은 Codex의 기본
+>   지시문이다(약 66%는 캐시). 리뷰 1회의 고정 비용이 크므로, 한 번의 호출에 변경을 묶어서
+>   보내는 편이 효율적이다.
+> - **ChatGPT 플랜 사용량:** 로컬에서는 차감량을 확인할 수 없다. 대시보드에서 직접 확인이 필요하다.
 
 - **대상:** `tests/fixtures/sample_project/src/sample.py`만 담은 격리
   워크스페이스. `.env` fixture는 허용목록에서 제외한다.
@@ -102,10 +135,10 @@
 | # | 항목 | 근거 |
 |---|---|---|
 | A1 | ✅ **결정됨(2026-11-01): 리뷰어 모델은 `gpt-6.1-sol`로 통일.** 하네스는 이미 이 값으로 고정돼 있어 변경 없음. `data-intelligence-platform` ADR-012·CLAUDE.md의 `gpt-5.6-sol` 표기를 맞추는 것은 그 프로젝트 변경이라 별도 승인(A7과 같은 성격) | 사용자 결정 |
-| A2 | E1 착수(`RealCodexClient` 구현, 호출 없음) | Phase E 범위 |
+| A2 | ✅ 완료(2026-11-01): E1 `RealCodexClient` 구현, 호출 없음 | Phase E 범위 |
 | A3 | Hook 등록 — 어느 프로젝트의 `.claude/settings.json`에 할지 | CLAUDE.md Approval Required |
-| A4 | `CODEX_HARNESS_PHASE_E_ACTIVE=1` 설정 | CLAUDE.md Approval Required |
-| A5 | 실제 `codex exec` 1회 호출(E3) | CLAUDE.md Approval Required, ChatGPT 플랜 사용량 소모 |
+| A4 | ✅ E3 실행 프로세스에만 1회 적용(2026-11-01). 상시 설정은 하지 않음 | CLAUDE.md Approval Required |
+| A5 | ✅ 완료(2026-11-01): 실제 `codex exec` 1회 호출(E3) | CLAUDE.md Approval Required, ChatGPT 플랜 사용량 소모 |
 | A6 | 이 저장소 Git 초기화·Commit. 현재 Git이 아니라서 Phase D 마무리 변경이 버전 관리되지 않는다 | CLAUDE.md Approval Required |
 | A7 | 대상 프로젝트 쪽 ADR/CLAUDE.md 변경(E4) | 다른 프로젝트 변경 |
 

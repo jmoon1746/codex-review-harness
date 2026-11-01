@@ -15,8 +15,8 @@ class TestRealClientDisabled(unittest.TestCase):
             client.review(None)
 
     def test_wiring_real_client_into_harness_still_fails_at_call_time_and_consumes_budget(self):
-        """Defense in depth: even if a future bug wired RealCodexClient
-        into the harness during Phase A~C, the call itself still raises
+        """Defense in depth: even if RealCodexClient (default, gates
+        closed) is wired into the harness, the call itself still raises
         before any subprocess could ever be created -- and the attempt
         is still counted/recorded, never silently refunded."""
         with tempfile.TemporaryDirectory() as tmp:

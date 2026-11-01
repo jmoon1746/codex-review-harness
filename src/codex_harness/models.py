@@ -25,7 +25,15 @@ class ModelSpec:
     allow_auto_substitution: bool = False
 
 
-# Both target models are TARGET_UNVERIFIED as of Phase A~C:
+# Status as of Phase E3 (2026-11-01):
+#  - gpt-6.1-sol: CLIENT_METADATA_VERIFIED. First real `codex exec` call
+#    (codex-cli 0.163.0, ChatGPT login) recorded turn_context.model =
+#    "gpt-6.1-sol" and sandbox_policy.type = "read-only" in its session
+#    rollout file. This is client-side metadata only -- server-side
+#    routing remains NOT_VERIFIED.
+#  - claude-opus-5-5: unchanged, TARGET_UNVERIFIED (see below).
+#
+# Original Phase A~C notes (both TARGET_UNVERIFIED then):
 #  - claude-opus-5-5: model existence/status VERIFIED via official docs
 #    (platform.claude.com, 2026-10-25 fetch: "Active (latest)"), but
 #    whether Claude Code's `--model opus` alias actually resolves to
@@ -50,6 +58,6 @@ ORCHESTRATOR_MODEL = ModelSpec(
 REVIEWER_MODEL = ModelSpec(
     role=ModelRole.REVIEWER,
     model_id="gpt-6.1-sol",
-    identity_status=ModelStatus.TARGET_UNVERIFIED,
+    identity_status=ModelStatus.CLIENT_METADATA_VERIFIED,
     allow_auto_substitution=False,
 )
