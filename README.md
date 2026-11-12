@@ -3,14 +3,70 @@
 Claude 구현 → Codex 독립 리뷰 → Claude 수정 절차를, 사전 승인된 정책 범위
 안에서 반복 수행하기 위한 재사용 가능한 하네스.
 
-**현재 Phase: E3 완료 — 첫 실제 호출 1회 성공(2026-11-01, `gpt-6.1-sol`, read-only 확인).**
-`RealCodexClient`는 `codex exec`(`exec review` 아님)를 셸 없이 실행하도록
-구현됐지만, 생성자 인자 `enable_real_execution=True`와 환경변수
-`CODEX_HARNESS_PHASE_E_ACTIVE=1`이 **둘 다** 있어야만 동작한다 — 이 저장소
-어디에도 둘 중 하나라도 설정하는 코드가 없다. 테스트는 가짜 `codex` 실행
-파일(`tests/fake_codex.py`)로만 수행한다. Hook 스크립트는 어디에도 등록되지
-않았다(`hooks/README.md` 참고). Hook 등록, 환경변수 설정, 첫 실제 호출(E2~E3)은
-각각 별도 승인 후 진행한다 — [`docs/phase_e_plan.md`](docs/phase_e_plan.md).
+**현재 Phase: E6 성공(2026-11-12) — 실제 Codex(`gpt-6.1-sol`)로 리뷰 → 분류·수정 → 재리뷰 루프를 사람의 전달 없이 완주(호출 2회, 각각 승인). 실전 프로젝트 적용(E4)은 결정 대기 — [`docs/production_readiness.md`](docs/production_readiness.md).**
+E1(`RealCodexClient`), E3(첫 실제 호출 1회, 2026-11-01, `gpt-6.1-sol`, read-only 확인),
+E2(이 저장소 `.claude/settings.json`에 PreToolUse·PostToolUse Hook 등록, 2026-11-12)가 끝났다.
+
+`RealCodexClient`는 `codex exec`(`exec review` 아님)를 셸 없이 실행하고,
+`enable_real_execution=True`와 환경변수 `CODEX_HARNESS_PHASE_E_ACTIVE=1`이 **둘 다**
+있어야만 동작한다. 앞의 것은 `bin/review-harness review --real`에서만 켜진다. 환경변수는
+어디에도 상시 설정하지 않는다. 사용자가 승인한 그 명령 하나에만 붙인다. 프로젝트
+Hook은 `--real` 명령을 "ask"로 바꿔 매 호출 승인 창을 띄운다. 테스트는 Mock과 가짜
+`codex` 실행 파일(`tests/fake_codex.py`)로만 수행한다 —
+[`docs/phase_e_plan.md`](docs/phase_e_plan.md).
+
+## 계획·미해결 장부·완료 게이트 (2026-11-12, `src/codex_harness/plan.py`)
+
+리뷰 루프(아래) 위의 얇은 계층이다. 리뷰 상태 머신은 그대로 재사용한다.
+
+- **계획:** `plan-init --spec`으로 Phase 목표와 Task를 만든다.
+  - Task 필드: 의존 관계, 범위 glob, 행위 범주, 수용 조건(필수 테스트, 리뷰 필요 여부).
+  - 생성 시 검사: 순환 의존 금지, 범위·행위 범주는 정책의 부분집합.
+  - 시작 조건: 선행 Task가 끝나야 시작할 수 있다. 선행 Task의 미해결 항목은 이월 목록으로 기록된다.
+- **미해결 장부:** 연결된 리뷰 run의 **모든 라운드** 지적을 최종 상태로 누적한다. 장부에 오르는 항목:
+  - DEFER
+  - 독립 재검증 없는 수정
+  - 수정 기록 없음
+  - REJECT된 Critical/High
+  - 중단된 리뷰
+  - 미실행·실패한 필수 테스트
+  - 결정 대기 항목
+- **닫는 방법:** 리뷰에서 나온 항목은 **다음 리뷰 라운드로만** 닫힌다. 수동 항목은 근거를 붙여야 닫힌다.
+- **Waiver:** 기록은 되지만 진위를 증명할 수 없다(서명 승인 미구현). 그래서 판정은 "조건부 완료"까지만 오른다.
+- **완료 게이트(`plan-report`):** `complete` / `conditionally_complete` / `incomplete`. 미해결 항목은 범주별로 보고서에 반드시 나온다.
+
+리뷰 루프 변경:
+- 분류에 **DEFER**(유효하지만 범위 밖)를 추가했다. REJECT는 "지적이 틀림"으로만 쓴다.
+- 보고서의 미해결 항목과 `succeeded`를 **모든 라운드 누적**으로 계산한다(HB-1·HB-2 해결).
+
+정책 스키마 확장(모두 선택 항목, v1 정책은 해시까지 그대로):
+- `expires_at`: SQLite 예약 트랜잭션 안에서 검사하고, Hook도 거부한다.
+- `scope.include_globs` / `scope.exclude_globs`: 필수 제외 경로(`.env*`, `data/raw|processed`, `*secret*`, 키 파일)는 끌 수 없다. 심볼릭 링크로 우회할 수 없다.
+- `action_classes`: 사전 승인할 수 있는 범주의 허용목록이다. push·삭제·비용·Secret·전역 설정·설치는 넣을 수 없다.
+- `approval_mode`: 지금은 `per_call`만 허용한다. 매 호출 승인은 그대로 유지된다.
+
+## 자동 리뷰 루프 (`bin/review-harness`, `src/codex_harness/orchestrator.py`)
+
+사람이 리뷰 결과를 복사해 전달하지 않아도 되도록, Claude가 다음 명령만으로
+루프를 돈다(절차 전문은 `skill/SKILL.md`).
+
+```
+start(기준선 스냅샷) → [Claude 구현·테스트] → review → triage(ACCEPT/PARTIAL/REJECT/ALTERNATIVE)
+  → [Claude 수정·재테스트] → fixed → review … → report
+```
+
+- `review`/`next` 출력에 지적 목록이 들어 있어 Claude가 바로 읽는다. 다음 라운드
+  리뷰 요청에는 Claude의 분류·근거가 자동으로 포함된다.
+- 상태는 `<runs_root>/<run_id>/run.json`(0600)에 남는다. 기본 위치는 이 저장소의
+  `var/runs/`(gitignore)이며, 대상 프로젝트 안은 거부한다. 이 파일에는 리뷰 지적과
+  분류 근거가 들어간다. 감사 로그(SQLite)는 기존 허용목록 스키마를 그대로 유지한다.
+- 무한 반복 방지: 호출·라운드 한도(SQLite), 라운드당 테스트 실패 3회, 수정 후 같은
+  Critical/High 반복, 리뷰 도중 중단 감지. 끝난 run(`completed`/`stopped`)은 어떤
+  명령도 받지 않는다.
+- 실제 호출 전 사전 점검(`check_ready`)을 먼저 하므로, 승인이 없으면 예산을 소모하지
+  않고 종료 코드 4로 거절한다.
+- `succeeded`는 `completed`일 때만 참이다. 재리뷰 없이 끝난 수정, REJECT한
+  Critical/High는 성공으로 보고하지 않는다.
 
 ## 독립성
 
@@ -78,7 +134,7 @@ Claude 구현 → Codex 독립 리뷰 → Claude 수정 절차를, 사전 승인
 | Role | Model ID | 상태 |
 |---|---|---|
 | Orchestrator(Claude) | `claude-opus-5-5` | 모델 자체는 공식 문서로 "Active (latest)" 확인됨(2026-10-25). Claude Code의 `--model opus` 별칭이 실제로 이 ID로 해석되는지는 실제 세션 메타데이터로 확인한 적 없음 → `TARGET_UNVERIFIED` |
-| Reviewer(Codex) | `gpt-6.1-sol` | **`CLIENT_METADATA_VERIFIED`(2026-11-01).** 첫 실제 호출(E3, codex-cli 0.163.0, ChatGPT 로그인)의 세션 rollout `turn_context`에 `model="gpt-6.1-sol"`, `sandbox_policy.type="read-only"`가 기록됐다. 클라이언트 메타데이터일 뿐이고 서버측 실제 라우팅은 여전히 `NOT_VERIFIED`다 |
+| Reviewer(Codex) | `gpt-6.1-sol` | **`CLIENT_METADATA_VERIFIED`(2026-11-01).** 첫 실제 호출(E3, codex-cli 0.163.0, ChatGPT 로그인)의 세션 rollout `turn_context`에 `model="gpt-6.1-sol"`, `sandbox_policy.type="read-only"`가 기록됐다. E6(2026-11-12) 실제 호출 2회에서도 같은 값이 기록됐다. 클라이언트 메타데이터일 뿐이고 서버측 실제 라우팅은 여전히 `NOT_VERIFIED`다 |
 
 둘 다 `allow_auto_substitution=False`로 고정 — 실제 응답의 `model_id_used`가
 요청한 ID와 다르면 `ModelMismatchError`를 던진다(조용한 대체 없음).
@@ -92,22 +148,20 @@ PYTHONPATH=src python3 -m unittest discover -s tests -t . -v
 
 ## Skill / Hook 활성화 상태
 
-`skill/SKILL.md`와 `hooks/*.py`는 각각 이 저장소 안의 `skill/`, `hooks/`
-디렉터리에만 존재한다 — `~/.claude/skills/`나 `~/.claude/settings.json`,
-어떤 프로젝트의 `.claude/settings.json`에도 등록되지 않았다. **어떤 Claude
-Code 세션에도 로드되지 않고, 어떤 프로젝트에도 자동 적용되지 않으며, Codex를
-자동 호출하지 않는다.** 활성화는 각각 별도 승인 대상이다(`hooks/README.md`에
-활성화 시 정확히 무엇이 바뀌는지 기록해둠).
+- **Hook**: PreToolUse·PostToolUse를 **이 저장소의 `.claude/settings.json`에만** 등록했다
+  (E2, 2026-11-12 승인). Stop Hook은 등록하지 않았다. 전역 `~/.claude/settings.json`과
+  다른 프로젝트 설정은 그대로다. 그래서 다른 프로젝트 세션은 이 Hook의 보호를 받지 못한다.
+- **Skill**: `skill/SKILL.md`는 여전히 대기 상태다. 어떤 세션에도 로드되지 않는다. 설치는 별도 승인 대상이다.
 
 ## Hook 설계 (Phase D)
 
 `src/codex_harness/hook_support.py`가 핵심 판정 로직이고, `hooks/*.py`는
-이를 호출하는 얇은 CLI 래퍼다(실제 등록은 안 됐지만, stdin/stdout 계약은
-Claude Code 공식 문서로 확인한 그대로 구현·테스트됨). PreToolUse Hook의
-"allow" 경로는 `CODEX_HARNESS_PHASE_E_ACTIVE=1` 환경변수를 명시적으로
-요구하는데, 이 프로젝트 어디에도 이 변수를 설정하는 코드가 없다 — 즉
-지금 이 Hook이 실제로 등록되더라도, 그 자체로는 아무 Codex 호출도 허용하지
-않는다. 자세한 위협 모델은 `docs/hook_and_state_threat_model.md` 참고.
+이를 호출하는 얇은 CLI 래퍼다. stdin/stdout 계약은 Claude Code 공식 문서대로
+구현했고, E2 등록 후 실제 세션에서 직접 실행 거부를 확인했다. 직접 `codex` 실행의
+"allow" 경로는 Hook 자신의 환경에 `CODEX_HARNESS_PHASE_E_ACTIVE=1`이 있어야 하는데,
+이 변수는 어디에도 상시 설정하지 않으므로 직접 실행은 사실상 항상 거부된다.
+하네스 `--real` 실행과 이 변수를 대입하는 명령은 "ask"(사용자 확인)로 바뀐다.
+자세한 위협 모델은 `docs/hook_and_state_threat_model.md` 참고.
 
 ## 자체 코드 감사 이력
 
@@ -151,6 +205,15 @@ Claude Code 공식 문서로 확인한 그대로 구현·테스트됨). PreToolU
   클래스명으로 바꿨다(이 `detail`은 Hook 출력으로 나가지 않지만 같은 원칙
   적용). 위 UUID 손상 버그의 회귀 테스트는 "식별자는 검증만 하고 절대
   재작성하지 않는다" 형태로 `tests/test_audit.py`에 유지된다.
+- **Phase D 마무리 재점검 (2026-11-12, `audit_log` 밖 저장 경로)**: 허용목록
+  스키마는 `audit_log.detail_json`만 검사하고 있었다. 그런데 `policy_id`는 모든
+  상태 DB 행과 receipt 파일에 그대로 저장되면서도 "비어 있지 않은 문자열"인지만
+  검사했다 — 이메일이나 문장을 `policy_id`로 쓰면 그대로 저장됐다.
+  `call_reservations.status`도 임의 문자열을 받았다. 수정 내용: `policy_id`는
+  불투명 토큰(`[A-Za-z0-9_-]{1,64}`)만 허용한다(정책 스키마, `ApprovalPolicy`,
+  `SqliteBudgetStore` 세 곳에서 검사). `reservation_id`도 토큰만 허용하고, `status`는
+  `succeeded`/`mismatched`/`failed`만 허용한다. 위반하면 아무것도 쓰지 않고 거부한다.
+  회귀 테스트는 `tests/test_persisted_identifiers.py`(당시 전체 179개, E5 이후 212개).
 
 ## 상태 불일치 시 수동 복구
 
@@ -186,13 +249,14 @@ Claude Code 공식 문서로 확인한 그대로 구현·테스트됨). PreToolU
 
 ## 다음 단계
 
-남은 Phase E 단계(Hook 등록, 첫 실제 호출)와 승인 필요 항목은
-[`docs/phase_e_plan.md`](docs/phase_e_plan.md)에 있다.
+E1~E6 경과와 실측값은 [`docs/phase_e_plan.md`](docs/phase_e_plan.md)에 있다.
+실전 프로젝트 적용 전 쟁점(ADR-013, 전역 허용 규칙, 승인 방식, `data-intelligence-platform`
+시범 적용 계획, 실제 규모의 위험)은 [`docs/production_readiness.md`](docs/production_readiness.md)에 있다.
 
 ## 아직 하지 않은 것
 
-- `CODEX_HARNESS_PHASE_E_ACTIVE=1` 상시 설정(E3에서는 그 실행 프로세스에만 1회 적용)
-- Hook 실제 등록·활성화(`~/.claude/settings.json` 등 미변경)
+- `CODEX_HARNESS_PHASE_E_ACTIVE=1` 상시 설정(하지 않는 것이 설계다. 승인된 명령 하나에만 붙인다)
+- 전역 Hook, 다른 프로젝트 Hook 등록
 - Subagent 역할 분리(test-runner/review-analyzer)
 - Skill 실제 활성화
 - ADR-012 효력 변경. `data-intelligence-platform`에는 사용자 승인에 따라 모델

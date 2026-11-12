@@ -14,3 +14,6 @@ venv/
 # OS / editor
 .DS_Store
 .vscode/
+
+# Review-loop run state (findings, triage, reports) -- never committed
+var/

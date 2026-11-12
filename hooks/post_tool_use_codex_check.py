@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PostToolUse hook for the `Bash` tool.
 
-NOT REGISTERED ANYWHERE -- see hooks/README.md.
+Registered ONLY in this repository's own `.claude/settings.json` (Phase E2) -- see hooks/README.md.
 
 Does NOT depend on any PostToolUse-specific result/exit-code field,
 because the official Claude Code hooks reference does not document

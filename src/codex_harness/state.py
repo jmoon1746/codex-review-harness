@@ -9,7 +9,7 @@ from codex_harness.storage import SqliteBudgetStore
 
 
 class HarnessState:
-    def __init__(self, db_path: Path, policy: ApprovalPolicy):
+    def __init__(self, db_path: Path, policy: ApprovalPolicy, now_fn=None):
         self.policy_id = policy.policy_id
         self._store = SqliteBudgetStore(
             db_path=db_path,
@@ -17,6 +17,8 @@ class HarnessState:
             policy_content_hash=policy.content_hash(),
             max_codex_calls=policy.max_codex_calls,
             max_review_rounds=policy.max_review_rounds,
+            expires_at=policy.expires_at_utc,
+            now_fn=now_fn,
         )
 
     @property

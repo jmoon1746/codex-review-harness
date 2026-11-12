@@ -21,21 +21,48 @@ from pathlib import Path
 from typing import List, Tuple
 
 from codex_harness.exceptions import ForbiddenPathError
-from codex_harness.policy import ApprovalPolicy
+from codex_harness.policy import ApprovalPolicy, matches_any
+
+
+def _inside(candidate: Path, project_root: Path, label: str) -> None:
+    try:
+        candidate.relative_to(project_root)
+    except ValueError:
+        raise ForbiddenPathError(
+            f"{label!r} resolves outside project_root ({project_root}) -- path traversal rejected"
+        )
 
 
 def resolve_allowed_paths(policy: ApprovalPolicy) -> List[Path]:
+    """Explicit allowed_relative_paths (each must not be excluded) plus files matched by
+    include_globs (silently skipped when excluded). Exclusions = mandatory + policy exclude_globs,
+    checked on both the written relative path and the resolved target (a symlink cannot launder
+    an excluded file into scope)."""
     project_root = policy.project_root.resolve()
-    resolved = []
+    excludes = policy.effective_exclude_globs
+    resolved: List[Path] = []
+    seen = set()
     for rel in policy.allowed_relative_paths:
         candidate = (project_root / rel).resolve()
-        try:
-            candidate.relative_to(project_root)
-        except ValueError:
-            raise ForbiddenPathError(
-                f"{rel!r} resolves outside project_root ({project_root}) -- path traversal rejected"
-            )
-        resolved.append(candidate)
+        _inside(candidate, project_root, rel)
+        if matches_any(Path(rel).as_posix(), excludes) or \
+                matches_any(candidate.relative_to(project_root).as_posix(), excludes):
+            raise ForbiddenPathError(f"{rel!r} is excluded by policy")
+        if candidate not in seen:
+            seen.add(candidate)
+            resolved.append(candidate)
+    for pattern in policy.include_globs:
+        for match in sorted(project_root.glob(pattern)):
+            rel = match.relative_to(project_root).as_posix()
+            if not match.is_file() or matches_any(rel, excludes):
+                continue
+            candidate = match.resolve()
+            _inside(candidate, project_root, rel)
+            if matches_any(candidate.relative_to(project_root).as_posix(), excludes):
+                continue
+            if candidate not in seen:
+                seen.add(candidate)
+                resolved.append(candidate)
     return resolved
 
 
