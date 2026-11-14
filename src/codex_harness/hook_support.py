@@ -1,17 +1,17 @@
 """Core decision logic for the Phase D Claude Code hooks.
 
 Importable directly for unit testing; the thin scripts under
-`hooks/` (NOT registered with Claude Code anywhere -- see
-hooks/README.md) just read stdin JSON, call into this module, and
+`hooks/` (registered only in this repository's .claude/settings.json
+since E2 -- see hooks/README.md) just read stdin JSON, call into this module, and
 write stdout JSON.
 
 Design note on the master gate: `evaluate_codex_command()`'s "allow"
 path additionally requires the `CODEX_HARNESS_PHASE_E_ACTIVE`
-environment variable to literally equal "1". Nothing in this project
-ever sets that variable -- so today, every codex-related command this
-function sees is denied, regardless of how well it otherwise matches
-policy. This reflects the actual current state (Phase E has not been
-approved) rather than a hypothetical future one. The other checks
+environment variable to literally equal "1" in the HOOK's own
+environment. Nothing sets that persistently -- so every direct
+codex-related command is denied, regardless of how well it otherwise
+matches policy. Real reviews go through the harness CLI instead, which
+this module turns into a per-call user prompt ("ask"). The other checks
 (compound-command, dangerous flags, sandbox mode, policy existence,
 model match, path scope, call budget) all still run and are
 independently testable, because Phase E's eventual activation should
@@ -58,9 +58,29 @@ _DANGEROUS_FLAGS = (
 )
 
 
+# A command that runs the harness CLI with `--real`, or that assigns
+# the Phase E env var, can lead to a real (plan-metered) Codex call
+# through a subprocess the hook can no longer see. Such commands get
+# "ask" -- Claude Code shows the user a confirmation prompt for every
+# one of them, which is how the per-call approval rule is enforced
+# mechanically rather than by Claude's own discipline. String matching
+# is bypassable (alias, wrapper script); the env-var gate in
+# RealCodexClient and the storage budget remain the real enforcement.
+_HARNESS_ENTRY_RE = re.compile(r"review-harness|codex_harness\.cli")
+_REAL_FLAG_RE = re.compile(r"(?<!\S)--real(?!\S)")
+_PHASE_E_ASSIGN_RE = re.compile(r"CODEX_HARNESS_PHASE_E_ACTIVE\s*=")
+
+
+def command_requests_real_review(command: str) -> bool:
+    command = command or ""
+    if _PHASE_E_ASSIGN_RE.search(command):
+        return True
+    return bool(_HARNESS_ENTRY_RE.search(command) and _REAL_FLAG_RE.search(command))
+
+
 @dataclass(frozen=True)
 class HookDecision:
-    permission_decision: str  # "allow" | "deny"
+    permission_decision: str  # "allow" | "deny" | "ask"
     reason: str
     detail: dict
 
@@ -150,8 +170,60 @@ def evaluate_codex_command(command: str) -> HookDecision:
         return HookDecision("deny", "internal_error_fail_closed", {"error_type": type(exc).__name__})
 
 
+_ENVELOPE_APPROVE_RE = re.compile(r"(?<!\S)envelope-approve(?!\S)")
+ENVELOPE_ALLOW_REASON = "envelope_approved_review"
+
+
+def _strict_real_review_run(command: str) -> Optional[str]:
+    """The only shape eligible for envelope auto-approval, token for token:
+    `CODEX_HARNESS_PHASE_E_ACTIVE=1 <.../review-harness> review --run <dir> --real` (flags in any order).
+    Anything else (extra env vars, extra flags, chaining) returns None → per-call "ask"."""
+    if command_is_compound(command):
+        return None
+    try:
+        tokens = shlex.split(command or "")
+    except ValueError:
+        return None
+    if len(tokens) != 6 or tokens[0] != f"{PHASE_E_ACTIVE_ENV_VAR}={PHASE_E_ACTIVE_VALUE}":
+        return None
+    if os.path.basename(tokens[1]) != "review-harness" or tokens[2] != "review":
+        return None
+    rest = tokens[3:]
+    if sorted(t for t in rest if t.startswith("--")) != ["--real", "--run"]:
+        return None
+    i = rest.index("--run")
+    if i + 1 >= len(rest) or rest[i + 1].startswith("--"):
+        return None
+    return rest[i + 1]
+
+
+def _envelope_approve_decision(command: str) -> HookDecision:
+    detail = {}
+    try:
+        from codex_harness import envelope
+        path = extract_flag_value(command, "--policy")
+        if path:
+            detail = envelope.summary(load_policy(Path(path)))
+    except Exception as exc:
+        detail = {"summary_unavailable": type(exc).__name__}
+    text = ", ".join(f"{k}={v}" for k, v in detail.items() if k in (
+        "policy_id", "max_codex_calls", "max_review_rounds", "allowed_files", "expires_at"))
+    return HookDecision("ask", f"review_budget_envelope_needs_user_approval: {text}", detail)
+
+
 def _evaluate(command: str) -> HookDecision:
+    if _HARNESS_ENTRY_RE.search(command or "") and _ENVELOPE_APPROVE_RE.search(command or ""):
+        return _envelope_approve_decision(command)        # always the user's click, never automatic
     if not command_references_codex(command):
+        if command_requests_real_review(command):
+            run_dir = _strict_real_review_run(command)
+            if run_dir:
+                from codex_harness import envelope
+                ok, reason, detail = envelope.check_run(Path(run_dir))
+                if ok:
+                    return HookDecision("allow", ENVELOPE_ALLOW_REASON, detail)
+                return HookDecision("ask", f"real_codex_review_requires_user_approval ({reason})", detail)
+            return HookDecision("ask", "real_codex_review_requires_per_call_user_approval", {})
         return HookDecision("allow", "not_codex_related", {})
 
     if command_is_compound(command):
@@ -172,6 +244,9 @@ def _evaluate(command: str) -> HookDecision:
     policy, state, early_denial = _load_active_policy_and_state()
     if early_denial is not None:
         return early_denial
+
+    if policy.is_expired():
+        return HookDecision("deny", "policy_expired", {})
 
     requested_model = extract_flag_value(command, "-m", "--model")
     if requested_model != policy.requested_model_id:

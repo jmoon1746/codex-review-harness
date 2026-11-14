@@ -92,3 +92,15 @@ class StateLossSuspectedError(AuditConsistencyError):
     policy_id -- the strongest signal available that the .db file was
     deleted, replaced, or otherwise lost and silently recreated from
     empty. Fail-closed: this is never auto-repaired or reset."""
+
+
+class RunStateError(HarnessError):
+    """Raised by the review-loop orchestrator when a command is not
+    valid for the run's current status (e.g. `triage` before `review`,
+    anything after the run reached a terminal status), or when the run
+    file / triage input is malformed. Nothing is changed."""
+
+
+class PolicyExpiredError(HarnessError):
+    """The policy envelope's expires_at has passed. Checked inside the same SQLite transaction
+    that reserves a call, so an expired envelope can never reserve budget. Nothing is reserved."""

@@ -6,9 +6,12 @@
   "requested_model_id": "gpt-6.1-sol",
   "scope": {
     "project_root": "/REPLACE/WITH/ACTUAL/PROJECT/PATH",
-    "allowed_relative_paths": ["REPLACE/WITH/ACTUAL/FILES"],
+    "allowed_relative_paths": [
+      "REPLACE/WITH/ACTUAL/FILES"
+    ],
     "network_policy": "restricted",
-    "sandbox_mode": "read-only"
+    "sandbox_mode": "read-only",
+    "exclude_globs": []
   },
   "limits": {
     "max_codex_calls": 2,
@@ -29,5 +32,13 @@
     "unexpected_model_id",
     "timeout",
     "sandbox_state_not_restricted"
-  ]
+  ],
+  "_meta_v2": "선택 항목(Envelope v2): expires_at(시간대 필수), scope.include_globs/exclude_globs(필수 제외 경로는 항상 적용), action_classes(허용목록: code_edit, test_run, docs_edit, codex_review, local_db_additive_migration, local_commit_feature_branch), approval_mode('per_call'만 허용). 생략하면 v1과 동일하게 동작한다.",
+  "expires_at": "REPLACE_WITH_ISO8601_WITH_TIMEZONE",
+  "action_classes": [
+    "code_edit",
+    "test_run",
+    "codex_review"
+  ],
+  "approval_mode": "per_call"
 }

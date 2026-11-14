@@ -38,6 +38,19 @@ INVALID_MODEL_ID_PLACEHOLDER = "[INVALID_MODEL_ID]"
 
 FAILURE_KINDS = ("client_exception", "unsuccessful_response")
 
+# Terminal statuses written to call_reservations.status (a column that
+# sits outside audit_log.detail_json, so it is checked separately).
+RESERVATION_STATUSES = ("succeeded", "mismatched", "failed")
+
+
+def is_token(value: Any) -> bool:
+    """True if `value` is an opaque identifier token. Used for values
+    that are persisted outside audit_log.detail_json -- policy_id (on
+    every row and in the receipt file) and reservation_id -- so that
+    free text such as a name, an email address or a sentence can never
+    reach the state DB through those columns either."""
+    return isinstance(value, str) and _TOKEN_RE.fullmatch(value) is not None
+
 # field name -> kind
 _FIELD_KINDS: Dict[str, str] = {
     "reservation_id": "token",

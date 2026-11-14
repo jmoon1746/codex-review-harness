@@ -1,13 +1,31 @@
-# Hooks — staged, NOT registered
+# Hooks — registered in THIS repository only (Phase E2, 2026-11-12)
 
-This directory contains three hook scripts. **None of them are registered
-anywhere.** `~/.claude/settings.json` has not been touched, no project's
-`.claude/settings.json` has been touched, and no Skill references these
-scripts. Claude Code has no way to discover or invoke them as they sit
-here — this is the same "staged, not active" pattern used for
-`skill/SKILL.md` in Phase C.
+**Current state:** `pre_tool_use_codex_guard.py` and
+`post_tool_use_codex_check.py` are registered in this repository's own
+`.claude/settings.json` (matcher `Bash`, via `$CLAUDE_PROJECT_DIR`), with
+user approval. `stop_summary.py` is **not** registered. `~/.claude/settings.json`
+and every other project's settings are untouched, so sessions in other
+projects are not protected by these hooks. `CODEX_HARNESS_PHASE_E_ACTIVE`
+is not set anywhere.
 
-## What activation would require (not done)
+Verified live in a Claude Code session on 2026-11-12: a direct
+`codex --version` Bash call was denied (`sandbox_mode_not_read_only`),
+and the full mock review loop through `bin/review-harness` ran normally.
+
+### PreToolUse decisions
+
+| Command | Decision |
+|---|---|
+| Direct reviewer CLI invocation (`codex ...`, `/path/to/codex ...`) | **deny** unless every check passes *and* the hook's own environment has the Phase E variable — which is never set, so in practice always deny |
+| `bin/review-harness ... --real`, `python -m codex_harness.cli ... --real`, or any command assigning `CODEX_HARNESS_PHASE_E_ACTIVE=` | **ask** — Claude Code shows the user a confirmation prompt for that one command (per-call approval of real reviews). **Exception:** the exact form `CODEX_HARNESS_PHASE_E_ACTIVE=1 .../review-harness review --run R --real` is **allowed** without a prompt when run R belongs to an `envelope` policy the user approved (`envelope.check_run`: receipt + policy hash + not expired + budget left + run waiting for review + no rejected/deferred Critical/High) |
+| `bin/review-harness envelope-approve ...` | **ask**, always — the prompt shows calls / files / expiry; this click is the user's approval of the review budget |
+| Everything else, including mock harness runs | no decision (normal permission flow) |
+
+The "ask" match is string-based and bypassable (alias, wrapper script).
+It is a convenience layer for the per-call approval rule; the real gates
+are `RealCodexClient`'s double gate and the SQLite budget.
+
+## Original activation notes (kept for reference)
 
 Activating `pre_tool_use_codex_guard.py` and `post_tool_use_codex_check.py`
 would mean adding something like the following to a `.claude/settings.json`
@@ -61,9 +79,10 @@ whatever environment Claude Code (and these hook scripts) run in:
 | `CODEX_HARNESS_DB_PATH` | Path to the SQLite budget-store file for the current session |
 | `CODEX_HARNESS_PHASE_E_ACTIVE` | Must literally equal `"1"` for `pre_tool_use_codex_guard.py` to ever return `allow` for a codex-related command. Nothing in this project sets this anywhere — see `src/codex_harness/hook_support.py`. |
 
-None of the above has been done. Activating hooks, setting these
-variables for real, and registering a real policy/db pair are all
-separate, explicitly-future approvals (Phase D activation + Phase E).
+Hook registration (Pre/Post only) is done for this repository. Setting
+`CODEX_HARNESS_PHASE_E_ACTIVE` persistently is still not done and is not
+needed: real reviews go through `bin/review-harness --real` with the
+variable on that one command, behind the "ask" prompt above.
 
 ## What each hook actually does (logic only, while inactive)
 

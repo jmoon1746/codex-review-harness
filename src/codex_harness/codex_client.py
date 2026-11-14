@@ -6,15 +6,16 @@ docs/phase_e_plan.md). It is double-gated: it raises
 RealExecutionDisabledError unless BOTH the constructor argument
 `enable_real_execution=True` is passed AND the
 `CODEX_HARNESS_PHASE_E_ACTIVE` environment variable equals "1".
-Nothing in this project sets either.
+Only `bin/review-harness review --real` passes the first; nothing in
+this project sets the second (it is put on one approved command only).
 
 Model and sandbox identity are taken from the client-side session
 rollout file (`$CODEX_HOME/sessions/**/rollout-*-<thread_id>.jsonl`,
 `turn_context` event), located via the `thread.started` event on the
 `--json` stdout stream. This is CLIENT metadata only -- server-side
 routing stays NOT_VERIFIED. The rollout field names were observed in a
-2026-10-18 session file and must be re-confirmed on the first real call
-(Phase E3). If either value cannot be found, the client fails closed:
+2026-10-18 session file and confirmed on real calls with codex-cli
+0.163.0 (E3 2026-11-01, E6 2026-11-12). If either value cannot be found, the client fails closed:
 a missing model id becomes a model mismatch, a missing/non-read-only
 sandbox raises SandboxStateUnverifiedError.
 
@@ -214,6 +215,13 @@ class RealCodexClient:
         if not executable or not Path(executable).is_file():
             raise CodexExecutableNotFoundError("codex executable not found")
         return executable
+
+    def check_ready(self) -> None:
+        """Pre-flight: runs the same gates review() runs, without any
+        subprocess. Callers (the orchestrator) run this BEFORE reserving
+        budget, so a missing approval/executable never consumes a call."""
+        self._check_gates()
+        self._resolve_executable()
 
     def review(self, request: ReviewRequest) -> ReviewResponse:
         self._check_gates()

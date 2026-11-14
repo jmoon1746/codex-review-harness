@@ -49,12 +49,14 @@ from typing import Optional, Tuple
 
 from codex_harness.exceptions import (
     AuditConsistencyError,
+    AuditSchemaError,
     CallBudgetExceededError,
+    PolicyExpiredError,
     PolicyTamperedError,
     RoundBudgetExceededError,
     StateLossSuspectedError,
 )
-from codex_harness.audit import validate_audit_detail
+from codex_harness.audit import RESERVATION_STATUSES, is_token, validate_audit_detail
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS policy_budget (
@@ -220,12 +222,21 @@ class SqliteBudgetStore:
         policy_content_hash: str,
         max_codex_calls: int,
         max_review_rounds: int,
+        expires_at: Optional[datetime] = None,
+        now_fn=None,
     ):
+        # Defense in depth: policy_id is persisted on every row and in the
+        # receipt, so the store refuses non-token values even if a caller
+        # bypasses ApprovalPolicy validation.
+        if not is_token(policy_id):
+            raise AuditSchemaError("policy_id must be an opaque token (no free text)")
         self.db_path = Path(db_path)
         self.policy_id = policy_id
         self.policy_content_hash = policy_content_hash
         self.max_codex_calls = max_codex_calls
         self.max_review_rounds = max_review_rounds
+        self.expires_at = expires_at
+        self._now_fn = now_fn or (lambda: datetime.now(timezone.utc))
         self._ensure_policy_row()
         self._check_receipt_consistency()
 
@@ -321,10 +332,15 @@ class SqliteBudgetStore:
         passes -- inserts the reservation row and increments both
         counters, all within one transaction. Raises and rolls back on
         any violation; nothing is ever partially applied."""
+        if not is_token(reservation_id):
+            raise AuditSchemaError("reservation_id must be an opaque token (no free text)")
         with _connect(self.db_path) as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 calls_reserved, rounds_reserved = self._verify_consistency(conn)
+                if self.expires_at is not None and self._now_fn() >= self.expires_at:
+                    conn.rollback()
+                    raise PolicyExpiredError(f"policy expired at {self.expires_at.isoformat()}")
                 if calls_reserved >= self.max_codex_calls:
                     conn.rollback()
                     raise CallBudgetExceededError(f"max_codex_calls={self.max_codex_calls} exceeded")
@@ -389,6 +405,8 @@ class SqliteBudgetStore:
         'mismatched', 'failed'). Never touches the counters -- the call
         and round were already consumed at reservation time and are
         never refunded here."""
+        if status not in RESERVATION_STATUSES:
+            raise AuditSchemaError(f"reservation status must be one of {RESERVATION_STATUSES}")
         with _connect(self.db_path) as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
