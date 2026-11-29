@@ -1,7 +1,7 @@
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -295,7 +295,8 @@ class ApprovalPolicy:
             approved = parse_expires_at(self.approved_at)
         except ValueError as exc:
             raise PolicyValidationError(f"approved_at invalid: {exc}")
-        if (parse_expires_at(self.expires_at) - approved).days > ENVELOPE_MAX_DAYS:
+        # Compare the full duration, not `.days`: `.days` truncates, so 14 days 23 hours would pass.
+        if parse_expires_at(self.expires_at) - approved > timedelta(days=ENVELOPE_MAX_DAYS):
             raise PolicyValidationError(f"an envelope may not last longer than {ENVELOPE_MAX_DAYS} days")
 
     @property

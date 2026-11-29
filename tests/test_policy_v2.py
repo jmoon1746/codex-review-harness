@@ -178,6 +178,26 @@ class TestActionClassesAndApprovalMode(Fixture):
         with self.assertRaises(PolicyValidationError):
             load_policy(path)
 
+    def test_envelope_expiry_limit_is_exact_not_truncated_to_whole_days(self):
+        """Regression: the limit used `.days`, which truncates, so 14 days 23 hours was accepted."""
+        base = json.loads(self.write(approval_mode="envelope", action_classes=["codex_review"],
+                                     expires_at="2026-11-20T00:00:00+00:00").read_text())
+        approved = datetime.fromisoformat(base["approved_at"])
+        if approved.tzinfo is None:
+            approved = approved.replace(tzinfo=timezone.utc)
+        path = Path(self._tmp.name) / "edge.json"
+
+        base["expires_at"] = (approved + timedelta(days=14)).isoformat()            # exactly 14 days: allowed
+        path.write_text(json.dumps(base))
+        self.assertEqual(load_policy(path).approval_mode, "envelope")
+
+        for extra in (timedelta(seconds=1), timedelta(hours=23)):                    # anything past 14 days: refused
+            base["expires_at"] = (approved + timedelta(days=14) + extra).isoformat()
+            path.write_text(json.dumps(base))
+            with self.subTest(extra=str(extra)):
+                with self.assertRaises(PolicyValidationError):
+                    load_policy(path)
+
 
 class TestGlobScope(Fixture):
     def test_include_globs_never_reach_mandatory_excludes(self):

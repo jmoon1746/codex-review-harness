@@ -1,19 +1,89 @@
 # codex-review-harness
 
-Claude 구현 → Codex 독립 리뷰 → Claude 수정 절차를, 사전 승인된 정책 범위
-안에서 반복 수행하기 위한 재사용 가능한 하네스.
+AI가 작성한 코드를 다른 AI가 독립적으로 리뷰하게 하고, 그 과정의 승인 범위·호출 한도·기록을
+코드로 강제하는 하네스다. Claude Code가 구현하고, Codex가 읽기 전용으로 리뷰하고, 범위와 비용
+같은 결정은 사람이 내린다.
 
-**현재 Phase: E6 성공(2026-11-12) — 실제 Codex(`gpt-6.1-sol`)로 리뷰 → 분류·수정 → 재리뷰 루프를 사람의 전달 없이 완주(호출 2회, 각각 승인). 실전 프로젝트 적용(E4)은 결정 대기 — [`docs/production_readiness.md`](docs/production_readiness.md).**
+## 왜 만들었나
+
+- **구현과 검수를 분리한다.** 구현한 모델과 다른 모델이, 허용된 파일만 담은 격리 사본을 받아 리뷰한다.
+- **사람이 하던 전달 작업을 없앤다.** 리뷰 결과를 복사해 옮기지 않아도 리뷰 → 분류 → 수정 → 재리뷰가 이어진다.
+- **승인 절차는 없애지 않는다.** 사람이 승인한 파일, 호출 횟수, 만료 시각 안에서만 리뷰가 실행된다.
+  그 범위를 벗어나면 멈추고 사용자에게 묻는다.
+
+## 동작 방식
+
+```mermaid
+flowchart LR
+    U["사용자<br/>리뷰 범위·횟수 승인"] --> H
+    C["Claude<br/>구현·테스트"] --> H{"하네스<br/>승인·한도 검사"}
+    H -->|거부| S["호출하지 않고 중단"]
+    H -->|통과| R["Codex 리뷰<br/>격리 사본 · read-only"]
+    R --> F["지적 목록"]
+    F -->|0건| D["완료 보고"]
+    F -->|1건 이상| T["Claude 분류<br/>ACCEPT · PARTIAL · ALTERNATIVE<br/>REJECT · DEFER"]
+    T --> X["수정·재테스트"]
+    X --> H
+```
+
+한도 소진, 모델 불일치, 정책 변경, Critical/High 지적의 기각은 루프를 멈추고 사용자에게 보고한다.
+
+## 무엇을 코드로 강제하나
+
+| 항목 | 방법 |
+|---|---|
+| 호출 한도 | SQLite 트랜잭션으로 호출 전에 예약한다. 예약은 환불하지 않고, 프로세스 재시작이나 동시 실행에도 한도가 유지된다. |
+| 리뷰 범위 | 허용목록에 있는 파일만 격리 사본으로 복사해 넘긴다. 샌드박스가 read-only로 확인되지 않으면 결과를 쓰지 않는다. |
+| 승인 | `codex` 직접 실행은 Hook이 거부한다. 실제 호출은 호출마다 승인하거나, 사용자가 승인한 리뷰 예산(파일 목록 명시, 호출 1~4회, 만료 14일 이내) 안에서만 된다. |
+| 정책 변조 | 승인된 정책의 해시를 저장하고, 같은 ID로 내용이 바뀌면 거부한다. |
+| 모델 | 요청한 모델과 실제 실행된 모델이 다르면 결과를 쓰지 않는다. |
+| 성공 판정 | 미해결 지적을 모든 라운드에 걸쳐 집계한다. 재리뷰하지 않은 수정이나 기각한 Critical/High 지적이 있으면 성공으로 보고하지 않는다. |
+| 감사 로그 | 정해진 필드와 값 종류만 기록한다. 코드, 경로, 리뷰 본문 같은 자유 텍스트는 수집하지 않는다. |
+
+## 검증과 사용 결과
+
+- 테스트 263개가 통과한다(2026-11-29). 테스트는 실제 리뷰어 대신 Mock과 가짜 `codex` 실행 파일
+  (`tests/fake_codex.py`)을 쓴다. 외부 패키지 없이 Python 표준 라이브러리만 사용한다(macOS·Linux).
+- 실제 리뷰어 호출은 개인 프로젝트 `data-intelligence-platform`
+  ([공개 저장소](https://github.com/jmoon1746/semiconductor-data-intelligence-platform))에 시범 적용했다. 2026-11-29까지
+  리뷰 15회에서 지적 32건이 나왔고, 분류·수정·재리뷰 기록이 run마다 남아 있다.
+- 하네스 자체를 감사해 찾은 결함(재시작 시 한도 초기화, 동시 실행 경합 등)과 수정 내용은 아래
+  "자체 코드 감사 이력"에 있다.
+
+## 실행
+
+```bash
+PYTHONPATH=src python3 -m unittest discover -s tests -t . -v
+```
+
+명령 목록은 `bin/review-harness --help`로 볼 수 있고, 리뷰 루프 절차는 [`skill/SKILL.md`](skill/SKILL.md)에 있다.
+
+## 현재 상태 (2026-11-29)
+
+실제 Codex(`gpt-6.1-sol`)로 리뷰 → 분류·수정 → 재리뷰 루프를 사람의 전달 없이 완주했고(E6, 2026-11-12),
+개인 프로젝트에 시범 적용하고 있다. ADR-013은 Proposed 상태다. 적용 전에 따져 본 쟁점은
+[`docs/production_readiness.md`](docs/production_readiness.md)에 있다.
 E1(`RealCodexClient`), E3(첫 실제 호출 1회, 2026-11-01, `gpt-6.1-sol`, read-only 확인),
 E2(이 저장소 `.claude/settings.json`에 PreToolUse·PostToolUse Hook 등록, 2026-11-12)가 끝났다.
 
 `RealCodexClient`는 `codex exec`(`exec review` 아님)를 셸 없이 실행하고,
 `enable_real_execution=True`와 환경변수 `CODEX_HARNESS_PHASE_E_ACTIVE=1`이 **둘 다**
 있어야만 동작한다. 앞의 것은 `bin/review-harness review --real`에서만 켜진다. 환경변수는
-어디에도 상시 설정하지 않는다. 사용자가 승인한 그 명령 하나에만 붙인다. 프로젝트
-Hook은 `--real` 명령을 "ask"로 바꿔 매 호출 승인 창을 띄운다. 테스트는 Mock과 가짜
-`codex` 실행 파일(`tests/fake_codex.py`)로만 수행한다 —
-[`docs/phase_e_plan.md`](docs/phase_e_plan.md).
+어디에도 상시 설정하지 않는다. 승인된 그 명령 하나에만 붙인다. 테스트는 Mock과
+가짜 `codex` 실행 파일(`tests/fake_codex.py`)로만 수행한다
+([`docs/phase_e_plan.md`](docs/phase_e_plan.md)).
+
+프로젝트 Hook이 `--real` 명령을 다루는 방식은 승인 방식에 따라 다르다.
+
+- **`per_call` 정책:** `--real` 명령을 항상 "ask"로 바꿔 호출마다 승인 창을 띄운다.
+- **`envelope` 정책:** 아래 두 조건을 모두 만족할 때만 묻지 않고 허용한다. 하나라도 어긋나면 "ask"가 된다.
+  - 명령이 아래 형태의 토큰 6개로만 이루어진다(`--run <run_dir>`과 `--real`의 순서는 바뀌어도 된다):
+    `CODEX_HARNESS_PHASE_E_ACTIVE=1 <경로>/review-harness review --run <run_dir> --real`.
+    환경변수나 플래그가 더 붙거나, 다른 명령과 이어 붙였거나, `python -m`으로 실행하면 해당하지 않는다.
+  - 그 run이 승인된 리뷰 예산 안에 있다(`envelope.check_run`): 사용자가 승인한 영수증이 있고,
+    정책이 승인 뒤 바뀌지 않았고, 만료 전이고, 호출 예산이 남아 있고, run이 리뷰를 기다리는
+    상태이고, 기각하거나 보류한 Critical/High 지적이 없어야 한다.
+- 예산 승인 명령(`envelope-approve`)은 항상 "ask"다. 자동으로 승인되는 경로는 없다.
 
 ## 계획·미해결 장부·완료 게이트 (2026-11-12, `src/codex_harness/plan.py`)
 
@@ -43,7 +113,8 @@ Hook은 `--real` 명령을 "ask"로 바꿔 매 호출 승인 창을 띄운다. �
 - `expires_at`: SQLite 예약 트랜잭션 안에서 검사하고, Hook도 거부한다.
 - `scope.include_globs` / `scope.exclude_globs`: 필수 제외 경로(`.env*`, `data/raw|processed`, `*secret*`, 키 파일)는 끌 수 없다. 심볼릭 링크로 우회할 수 없다.
 - `action_classes`: 사전 승인할 수 있는 범주의 허용목록이다. push·삭제·비용·Secret·전역 설정·설치는 넣을 수 없다.
-- `approval_mode`: 지금은 `per_call`만 허용한다. 매 호출 승인은 그대로 유지된다.
+- `approval_mode`: `per_call`(호출마다 승인) 또는 `envelope`(사용자가 승인한 리뷰 예산 안에서 진행)이다.
+  `envelope`는 리뷰 전용이고, 파일 목록을 명시해야 하며, 호출 1~4회, 만료 14일 이내로 제한된다.
 
 ## 자동 리뷰 루프 (`bin/review-harness`, `src/codex_harness/orchestrator.py`)
 
@@ -70,10 +141,9 @@ start(기준선 스냅샷) → [Claude 구현·테스트] → review → triage(
 
 ## 독립성
 
-이 프로젝트는 `data-intelligence-platform`(Project A), `ai-collab-evaluation`
-(Project B), `ai-career-intelligence`를 전혀 참조하거나 수정하지 않는다 —
-완전히 독립된 디렉터리다. 적용하려면 각 프로젝트가 자기 own 정책 Envelope와
-(필요하다면) 자기 own ADR을 통해 명시적으로 결정해야 한다(ADR-013 참고).
+이 저장소는 리뷰 대상 프로젝트를 참조하지 않고, 대상 프로젝트에 아무것도 쓰지 않는다.
+어떤 프로젝트가 이 하네스를 쓰려면 그 프로젝트 쪽에서 자기 정책과 (필요하면) 자기 ADR로
+따로 결정해야 한다(ADR-013 참고).
 
 ## 핵심 설계 원칙
 
@@ -139,13 +209,6 @@ start(기준선 스냅샷) → [Claude 구현·테스트] → review → triage(
 둘 다 `allow_auto_substitution=False`로 고정 — 실제 응답의 `model_id_used`가
 요청한 ID와 다르면 `ModelMismatchError`를 던진다(조용한 대체 없음).
 
-## 실행 방법
-
-```bash
-cd /Users/moon/codex-review-harness
-PYTHONPATH=src python3 -m unittest discover -s tests -t . -v
-```
-
 ## Skill / Hook 활성화 상태
 
 - **Hook**: PreToolUse·PostToolUse를 **이 저장소의 `.claude/settings.json`에만** 등록했다
@@ -160,7 +223,8 @@ PYTHONPATH=src python3 -m unittest discover -s tests -t . -v
 구현했고, E2 등록 후 실제 세션에서 직접 실행 거부를 확인했다. 직접 `codex` 실행의
 "allow" 경로는 Hook 자신의 환경에 `CODEX_HARNESS_PHASE_E_ACTIVE=1`이 있어야 하는데,
 이 변수는 어디에도 상시 설정하지 않으므로 직접 실행은 사실상 항상 거부된다.
-하네스 `--real` 실행과 이 변수를 대입하는 명령은 "ask"(사용자 확인)로 바뀐다.
+이 변수를 대입하는 명령과 하네스 `--real` 실행은 "ask"(사용자 확인)로 바뀐다. 예외는 위
+"현재 상태"에 적은 `envelope` 자동 허용 조건을 만족하는 `--real` 실행 하나뿐이다.
 자세한 위협 모델은 `docs/hook_and_state_threat_model.md` 참고.
 
 ## 자체 코드 감사 이력
@@ -259,5 +323,4 @@ E1~E6 경과와 실측값은 [`docs/phase_e_plan.md`](docs/phase_e_plan.md)에 �
 - 전역 Hook, 다른 프로젝트 Hook 등록
 - Subagent 역할 분리(test-runner/review-analyzer)
 - Skill 실제 활성화
-- ADR-012 효력 변경. `data-intelligence-platform`에는 사용자 승인에 따라 모델
-  목표 변경 기록(`gpt-6.1-sol`)만 추가했다(2026-11-01, 미커밋)
+- 다른 프로젝트의 ADR 효력 변경(하네스를 쓸지는 각 프로젝트가 따로 결정한다)

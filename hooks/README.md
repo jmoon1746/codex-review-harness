@@ -40,7 +40,7 @@ would mean adding something like the following to a `.claude/settings.json`
         "hooks": [
           {
             "type": "command",
-            "command": "python3 /Users/moon/codex-review-harness/hooks/pre_tool_use_codex_guard.py"
+            "command": "python3 /path/to/codex-review-harness/hooks/pre_tool_use_codex_guard.py"
           }
         ]
       }
@@ -51,7 +51,7 @@ would mean adding something like the following to a `.claude/settings.json`
         "hooks": [
           {
             "type": "command",
-            "command": "python3 /Users/moon/codex-review-harness/hooks/post_tool_use_codex_check.py"
+            "command": "python3 /path/to/codex-review-harness/hooks/post_tool_use_codex_check.py"
           }
         ]
       }
@@ -61,7 +61,7 @@ would mean adding something like the following to a `.claude/settings.json`
         "hooks": [
           {
             "type": "command",
-            "command": "python3 /Users/moon/codex-review-harness/hooks/stop_summary.py"
+            "command": "python3 /path/to/codex-review-harness/hooks/stop_summary.py"
           }
         ]
       }
