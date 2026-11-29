@@ -2,7 +2,7 @@
 
 이 문서는 `StateLossSuspectedError` 또는 `AuditConsistencyError`가 발생했을 때
 **사람이 직접, 의도적으로** 따라야 하는 절차다. 라이브러리 코드는 이 중 어떤
-단계도 자동으로 수행하지 않는다 — `diagnostics.py`는 읥기만 하고, 복구(쓰기)는
+단계도 자동으로 수행하지 않는다 — `diagnostics.py`는 읽기만 하고, 복구(쓰기)는
 전부 이 문서의 절차를 따라 사람이 수동으로 수행한다.
 
 ## 0. 하지 말아야 할 것
@@ -20,7 +20,7 @@ mkdir -p ~/codex-review-harness-incidents/$(date +%Y%m%d-%H%M%S)
 cp <db_path> <db_path>-wal <db_path>-shm <db_path>.receipt.json ~/codex-review-harness-incidents/$(date +%Y%m%d-%H%M%S)/ 2>/dev/null
 ```
 
-## 2. 읥기 전용 진단 실행
+## 2. 읽기 전용 진단 실행
 
 ```python
 from pathlib import Path

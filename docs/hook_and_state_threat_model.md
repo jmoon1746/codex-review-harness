@@ -63,8 +63,8 @@ Hook은 **Claude Code 세션 내부의 애플리케이션 레벨 검사점**일 
 1. BEGIN IMMEDIATE
 2. 한도 검사 + INSERT call_reservations + UPDATE policy_budget
 3. COMMIT                                    ← SQLite 쪽은 여기서 이미 확정됨
-4. (별도 연결) get_counts() 로 새 값 읥기
-5. receipt 파일 읥기 → max(기존값, 새값) 계산 → 원자적 쓰기(temp+os.replace)
+4. (별도 연결) get_counts() 로 새 값 읽기
+5. receipt 파일 읽기 → max(기존값, 새값) 계산 → 원자적 쓰기(temp+os.replace)
 ```
 
 **3번과 5번 사이에 프로세스가 강제 종료되면:**
