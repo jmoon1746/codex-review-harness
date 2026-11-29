@@ -130,7 +130,7 @@ ADR-013 자체의 Follow-up 조건("Phase E 통과 전에는 Accepted 금지")�
 | 항목 | data-intelligence-platform | 하네스 | 판단 |
 |---|---|---|---|
 | 리뷰 모델 | `gpt-6.1-sol`(2026-11-01 변경) | `gpt-6.1-sol` 고정 | 일치. 단, **그쪽 변경은 미커밋이고 ADR-012 파일 자체가 Git 미추적** 상태 |
-| Claude 모델 | 워크플로 절은 `claude-opus-5-5`, Model Usage Policy 절은 "Claude Pro, Opus 5(`claude-opus-5`)" | 오케스트레이터 `claude-opus-5-5` | 그쪽 문서 안에서 서로 다름. 실제 계정은 Max 구독 |
+| Claude 모델 | 워크플로 절은 `claude-opus-5-5`, Model Usage Policy 절은 "Claude Pro, Opus 5(`claude-opus-5`)" | 오케스트레이터 `claude-opus-5-5` | 그쪽 문서 안에서 서로 다름 |
 | 승인 | 실제 호출 매번 승인 | 매 호출 "ask"(일괄 모드 미구현) | 호환 |
 | 라운드 | 기본 1회, 최대 3라운드 | 정책별(`max_review_rounds`) | 정책을 3 이하로 두면 호환 |
 | 전달 범위 | 허용목록 기준 격리 디렉터리(변경 코드, 관련 테스트, 최소 설계 문맥) | 정책 허용목록을 자동 복사 | 같은 원칙. 수동 구성이 자동화됨(ADR-012 재검토 시점 3번 항목에 해당) |

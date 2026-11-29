@@ -46,7 +46,8 @@ flowchart LR
   (`tests/fake_codex.py`)을 쓴다. 외부 패키지 없이 Python 표준 라이브러리만 사용한다(macOS·Linux).
 - 실제 리뷰어 호출은 개인 프로젝트 `data-intelligence-platform`
   ([공개 저장소](https://github.com/jmoon1746/semiconductor-data-intelligence-platform))에 시범 적용했다. 2026-11-29까지
-  리뷰 15회에서 지적 32건이 나왔고, 분류·수정·재리뷰 기록이 run마다 남아 있다.
+  리뷰 15회에서 지적 32건이 나왔고(시범 2회 7건, Phase 5b 11회 22건, 문서 리뷰 2회 3건),
+  분류·수정·재리뷰 기록이 run마다 남아 있다.
 - 하네스 자체를 감사해 찾은 결함(재시작 시 한도 초기화, 동시 실행 경합 등)과 수정 내용은 아래
   "자체 코드 감사 이력"에 있다.
 
@@ -282,7 +283,7 @@ start(기준선 스냅샷) → [Claude 구현·테스트] → review → triage(
 ## 상태 불일치 시 수동 복구
 
 `StateLossSuspectedError`/`AuditConsistencyError` 발생 시 자동으로 아무것도
-리셋하지 않는다. `src/codex_harness/diagnostics.py`(읥기 전용)로 현재 신호를
+리셋하지 않는다. `src/codex_harness/diagnostics.py`(읽기 전용)로 현재 신호를
 모두 모은 뒤, `docs/manual_recovery_procedure.md`에 적힌 절차대로 **사람이
 직접** 새 `policy_id`로 재구성된 값을 주입한다.
 

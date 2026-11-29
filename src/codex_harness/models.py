@@ -4,8 +4,7 @@ from enum import Enum
 
 class ModelStatus(str, Enum):
     """Verification tier for a model-identity claim (same scheme used
-    throughout the AI Collaboration Evaluation / AI Career Intelligence
-    projects)."""
+    in the author's other projects)."""
 
     TARGET_UNVERIFIED = "TARGET_UNVERIFIED"
     CLIENT_METADATA_VERIFIED = "CLIENT_METADATA_VERIFIED"
