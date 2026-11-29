@@ -25,15 +25,16 @@ description: "[비활성 — 아직 설치되지 않음] 사전 승인된 정책
 
 ## 절차
 
-`H=/Users/moon/codex-review-harness/bin/review-harness`
+`H=<이 저장소 경로>/bin/review-harness`
 
 1. **시작(수정하기 전에)**: 사용자 요청 요약을 파일로 저장하고
    `$H start --policy <정책> --state-db <DB> --context-file <요약>` → `run_dir`을 기록한다.
    이 시점의 파일이 diff 기준선이다.
 2. **구현 + 테스트**: Claude가 코드를 수정하고 테스트를 통과시킨다.
 3. **리뷰**: `$H review --run <run_dir> --real`
-   - 실제 호출은 **매번 사용자 승인**이 필요하다. 명령에 `CODEX_HARNESS_PHASE_E_ACTIVE=1`을
-     그 명령에만 붙인다(상시 설정 금지). 프로젝트 Hook이 이 명령을 "ask"로 바꿔 승인 창을 띄운다.
+   - 명령에 `CODEX_HARNESS_PHASE_E_ACTIVE=1`을 그 명령에만 붙인다(상시 설정 금지).
+   - `per_call` 정책에서는 실제 호출마다 **사용자 승인**이 필요하다. 프로젝트 Hook이 이 명령을 "ask"로 바꿔 승인 창을 띄운다.
+   - `envelope` 정책에서는 아래 "리뷰 예산(envelope)" 절의 조건을 만족할 때만 묻지 않고 진행된다.
    - 승인 없이 실행하면 종료 코드 4(`preflight_refused`)이고 예산은 소모되지 않는다.
    - 오프라인 검증은 `--mock-script <json>`.
 4. **결과 확인**: 출력(또는 `$H next --run <run_dir>`)의 `findings`를 읽는다. 사람이 전달하지 않아도 된다.

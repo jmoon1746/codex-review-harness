@@ -88,11 +88,11 @@ class TestCommandParsingHelpers(unittest.TestCase):
     def test_paths_and_names_containing_codex_are_not_codex_invocations(self):
         """Regression: the old `\\bcodex\\b` pattern matched this repo's
         own path, so an activated hook would have denied e.g.
-        `cd /Users/moon/codex-review-harness; ls` as a compound codex
+        `cd /Users/someone/codex-review-harness; ls` as a compound codex
         command."""
         for command in (
-            "cd /Users/moon/codex-review-harness; ls",
-            "cat /Users/moon/codex-review-harness/README.md",
+            "cd /Users/someone/codex-review-harness; ls",
+            "cat /Users/someone/codex-review-harness/README.md",
             "ls ~/.codex",
             "PYTHONPATH=src python3 -c 'import codex_harness'",
             "python3 hooks/pre_tool_use_codex_guard.py",

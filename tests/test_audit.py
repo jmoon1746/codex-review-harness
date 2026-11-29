@@ -47,7 +47,7 @@ class TestAuditSchema(unittest.TestCase):
         with self.assertRaises(AuditSchemaError):
             validate_audit_detail(
                 "receipt_update_failed",
-                {"reservation_id": "r1", "error_type": "OSError: /Users/moon/x disk full"},
+                {"reservation_id": "r1", "error_type": "OSError: /Users/someone/x disk full"},
             )
 
     def test_bool_is_not_accepted_as_int(self):
@@ -55,7 +55,7 @@ class TestAuditSchema(unittest.TestCase):
             validate_audit_detail("call_attempted", {"reservation_id": "r1", "round_number": True})
 
     def test_non_json_native_values_are_refused(self):
-        for bad in (Path("/Users/moon/.codex/auth.json"), b"bytes", RuntimeError("x"), 1.5):
+        for bad in (Path("/Users/someone/.codex/auth.json"), b"bytes", RuntimeError("x"), 1.5):
             with self.subTest(bad=bad), self.assertRaises(AuditSchemaError):
                 validate_audit_detail("call_attempted", {"reservation_id": "r1", "round_number": bad})
 
